@@ -23,6 +23,8 @@ vite は、動的importの先読みの補助コードを成果物に入れる。
 6. サイトのビルド（`npm run build`）を前後で全ファイル比較する。ビルドは決定的なので、違いはそのまま更新の影響になる。
 
 ## 落とし穴
+- 配信規則とmeta.jsonで非配信と確認した `source/`・`tools/` は、lockで `dev` の付かない依存も、公開物のバイト差分が0件で、サイト全体のビルドが更新前後で全ファイル一致すれば更新できる。Day61は `npm run release` と記録の単体試験をやり直す。
+  先例は2026-11-17のDay79と、[2026-12-03のDay61・68・76・79・80・81](../specs/dependency-audit-ci/followup-2026-12-03.md)。
 - **npm 12 の `--package-lock-only` は、同梱依存を持つパッケージで `EALLOWREMOTE` になる**（Day59 の `@tailwindcss/oxide-wasm32-wasi`）。`--allow-remote=all` は全URLの取得を許すので使わない。`--package-lock-only` なしの通常の更新にする。
 - vitest 5.0.3 は `why-is-node-running` を 3.2.1 に固定する。lock の差分で下がって見えるが、正しい。
 - 脆弱性の照会（OSV など）は、**既知の脆弱な版を見つけられることを先に示す**。zsh は変数を空白で分割せず、`echo` が `\n` を展開し、`=` で始まる語も展開する。照会が壊れて全部0件になり、危うく安全と読むところだった。更新前のロックで、Dependabot と同じ件数の勧告が出るか照合する。
