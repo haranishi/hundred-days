@@ -11,7 +11,10 @@
   },
   "overrides": {
     "fast-uri": "3.1.9",
-    "zod": "4.6.6"
+    "zod": "4.6.6",
+    "@remotion/renderer": {
+      "ws": "8.23.0"
+    }
   },
   "dependencies": {
     "@remotion/bundler": "4.0.535",
