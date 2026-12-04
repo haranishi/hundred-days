@@ -59,6 +59,9 @@
     },
     "miniflare": {
       "ws": "8.23.0"
+    },
+    "@node-minify/terser": {
+      "terser": "5.51.3"
     }
   }
 }

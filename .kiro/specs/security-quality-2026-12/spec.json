@@ -1,0 +1,19 @@
+{
+  "feature_name": "security-quality-2026-12",
+  "language": "ja",
+  "phase": "implementing",
+  "created_at": "2026-12-04",
+  "approvals": {
+    "requirements": { "generated": true, "approved": true },
+    "design": { "generated": true, "approved": true },
+    "tasks": { "generated": true, "approved": true }
+  },
+  "approval_basis": "本人の「Security and Qualityを直し、原因を説明し、設計が原因なら一元化・統一化してほしい」という明示依頼による。GitHub の設定変更（セキュリティ更新の有効化）だけは、マージ後に本人へ確認する。",
+  "updated_at": "2026-12-04",
+  "delivery": {
+    "repository": "haranishi/hundred-days",
+    "base": "main",
+    "branch": "fix/security-quality-2026-12-04",
+    "remote_evidence": "PR checks, merge state and the Dependabot alerts API are the authoritative record"
+  }
+}
