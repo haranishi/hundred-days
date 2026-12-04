@@ -14,6 +14,7 @@
     "publish:check": "node scripts/publish-check.mjs",
     "x:prepare": "node scripts/prepare-x-post.mjs",
     "shared:sync": "node scripts/sync-shared.mjs",
+    "deps:sync": "node scripts/sync-dependabot.mjs",
     "audit:deps": "node scripts/audit-dependencies.mjs",
     "test:api-abuse": "node scripts/test-api-abuse-runtime.mjs"
   },

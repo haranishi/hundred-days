@@ -3,6 +3,29 @@
 `source/` を持つDay（56・58・59・61・64）の開発用ツール（vite・vitest など）を更新するときの、コードを読んでも分からないことを残す。
 2026-10-23 の Dependabot 警告41件の対応（`.kiro/specs/dev-deps-security-2026-10/`）で確かめた。
 
+## 警告が出たときの流れ（正本・2026-12-04）
+GitHub の「Security and quality」の数字は Dependabot アラート。毎回出る理由と数字は [analysis.md](../specs/security-quality-2026-12/analysis.md)。
+勧告は外から約5日に1回届き、検出の基準は3つある。**PRを止める基準は変えない**（high・critical）。
+
+| 見るもの | 基準 | 役割 |
+|---|---|---|
+| `npm run audit:deps`（PR・mainの必須チェック） | high・critical だけ失敗 | 作業を止める最低線 |
+| `npm run audit:deps -- --strict`（毎日の定期監査） | 重要度を問わず、直せる勧告が残れば失敗。直せない勧告は NOTE として出すだけ（high・critical は従来どおり失敗） | タブに近い基準。アラートが付く前から知らせ、直るまで毎日出る |
+| Dependabot アラート（タブ） | 全重要度。勧告の公開から0.4〜44時間後に付く | 通知と、セキュリティ更新PRの元 |
+
+直す担い手は、勧告の型で決まる。
+
+| 型 | 担い手 |
+|---|---|
+| 配信されない依存（`source/`・`tools/`）で、親の範囲に修正版が入る | Dependabot のセキュリティ更新PR（全ロックまとめて1本）。CIが緑でも、**選ばれた版の公開日を確かめる**（`npm view <部品> time --json`）。3日未満なら待つ。Dependabot は `cooldown` を守らない |
+| 公開物に入る依存（Day076 の dompurify など） | 下の手順。公開物を作り直す（Day076 は `npm run release:static`）。PRだけでは再現性検査が赤くなる |
+| 親が版を固定している・`overrides` が要る | 下の手順。使う側ごとに `overrides` で上書き（Day079 の terser が先例） |
+| 修正版がどこにも無い | `AUDIT_EXCEPTIONS`（high だけ・期限つき）。下の落とし穴を見る |
+
+- 自動PRを受ける設定は `.github/dependabot.yml`。`npm run deps:sync` が `audit:deps` と同じロックの一覧から生成し、ロックが増えて同期を忘れると単体試験が落ちる。
+- Dependabot が起こしたワークフローは、Actions のシークレットを読めない。`ci-deploy.yml` の私的NG語スキャンだけを、その PR で省く（mainへのマージ後は全スキャンが走る）。シークレットを前提にした工程を足すときは、同じ扱いにする。
+- 外の勧告で `audit:deps` が全PRを止めることがある（2026-11-18 picomatch・2026-12-04 dompurify）。直す PR 自体は通る。
+
 ## 更新しても公開物は勝手に変わらないが、3つの結び目がある
 サイトが配信するのは、各Dayにコミットされたビルド済みの公開物。`source/` と `tools/` は配信されない（`scripts/lib/dist-files.mjs` の `SOURCE_DIRS_BY_APP`）。
 

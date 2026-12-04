@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { fixture } from './helpers.mjs';
-import { AUDIT_EXCEPTIONS, AUDIT_TIMEOUT_MS, auditResult, exceptionNotes } from '../lib/dependency-audit.mjs';
+import { AUDIT_EXCEPTIONS, AUDIT_TIMEOUT_MS, auditResult, exceptionNotes, fixableAdvisories } from '../lib/dependency-audit.mjs';
 
 const script = fileURLToPath(new URL('../audit-dependencies.mjs', import.meta.url));
 const report = (severity = '') => ({ auditReportVersion: 2,
@@ -21,7 +21,7 @@ function environment(t) {
     f.write(`${directory}/package.json`, JSON.stringify({ dependencies }));
     f.write(`${directory}/package-lock.json`, JSON.stringify({ lockfileVersion: 3, packages: { '': { dependencies }, 'node_modules/fixture': {version:'1.0.0'} } }));
   };
-  const run = (data = report(), status = 0, treeStatus = 0) => spawnSync(process.execPath, [script], {
+  const run = (data = report(), status = 0, treeStatus = 0, ...args) => spawnSync(process.execPath, [script, ...args], {
     cwd: f.cwd, encoding: 'utf8', env: { ...process.env, PATH: bin + delimiter + process.env.PATH,
       AUDIT_TRACE: trace, AUDIT_REPORT: typeof data === 'string' ? data : JSON.stringify(data), AUDIT_STATUS: String(status), TREE_STATUS: String(treeStatus) },
   });
@@ -181,4 +181,113 @@ test('実際の一覧に無い勧告のhighは、例外つきの監査でも終�
   const f = environment(t); f.project('new/source');
   const r = f.run(JSON.parse(auditOf({ foo: entry('high', [advisory(OTHER)]) }).stdout), 1);
   assert.equal(r.status, 1); assert.match(r.stdout, /FAIL.*new\/source/);
+});
+
+const terser = { ...advisory(OTHER, 'moderate'), name: 'terser' };
+const fix = { name: 'terser', version: '5.51.3', isSemVerMajor: false };
+function strictRun(f, vulnerabilities) {
+  return f.run(auditOf(vulnerabilities).stdout, 1, 0, '--strict');
+}
+
+test('修正版があるmoderateは毎日の厳密監査で失敗し、通常のPR監査では通る', t => {
+  const f = environment(t); f.project('.');
+  const vulnerabilities = { terser: { ...entry('moderate', [terser]), fixAvailable: fix } };
+  const strict = strictRun(f, vulnerabilities);
+  assert.equal(strict.status, 1, strict.stderr);
+  // 表示は影響する版の範囲だけ。npm の勧める版（fixAvailable）は、最新側や親の引き下げになりうるので出さない
+  assert.ok(strict.stdout.includes(`FAIL ".": 直せる勧告が残っている: ${OTHER}(moderate・terser・影響 <=4.0.7)`));
+  assert.doesNotMatch(strict.stdout, /5\.51\.3/);
+  assert.match(strict.stdout, /依存監査（厳密）: 1プロジェクト、失敗1件\n$/);
+  const normal = f.run(auditOf(vulnerabilities).stdout, 1);
+  assert.equal(normal.status, 0, normal.stderr);
+  assert.doesNotMatch(normal.stdout, /直せる勧告|厳密/);
+});
+
+test('修正版がないmoderateはNOTEだけを出し、infoは数えない', t => {
+  const f = environment(t); f.project('.');
+  const r = strictRun(f, {
+    terser: entry('moderate', [terser]),
+    extra: { ...entry('info', [advisory('GHSA-1111-2222-3333', 'info')]), fixAvailable: true },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes(`NOTE ".": 直せる版がない勧告: ${OTHER}(moderate・terser・影響 <=4.0.7)`));
+  assert.doesNotMatch(r.stdout, /GHSA-1111|FAIL/);
+});
+
+test('同一URLを一件にまとめ、修正候補があるエントリを採用する', t => {
+  const f = environment(t); f.project('.');
+  const low = { ...terser, severity: 'low' };
+  const unavailable = entry('low', [low]);
+  const available = { ...unavailable, fixAvailable: true };
+  for (const entries of [[available, unavailable], [unavailable, available]]) {
+    const r = strictRun(f, { a: entries[0], b: entries[1] });
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(r.stdout.split(OTHER).length - 1, 1);
+    assert.ok(r.stdout.includes(`${OTHER}(low・terser・影響 <=4.0.7)`));
+    assert.doesNotMatch(r.stdout, /NOTE/);
+  }
+});
+
+// 実際の例外の一覧や今日の日付に頼らず、例外と日付を渡して確かめる（例外が消えても、期限が切れても、この試験は残る）
+test('有効なhighの例外は厳密監査で止めず、同じ部品の別の勧告と、期限切れの例外は止める', () => {
+  const url = id => `https://github.com/advisories/${id}`;
+  const options = { exceptions: [exception], today: '2026-11-18' };
+  const vulnerabilities = chain();
+  let r = fixableAdvisories(vulnerabilities, options);
+  assert.deepEqual([r.fixable.length, r.unfixable.map(a => a.url)], [0, [url(GHSA)]]); // 直せない high は NOTE の側
+  vulnerabilities.picomatch.fixAvailable = true;
+  r = fixableAdvisories(vulnerabilities, options);
+  assert.deepEqual([r.fixable.length, r.unfixable.length], [0, 0]); // 例外で合格の high は、直せる候補があっても数えない
+  vulnerabilities.picomatch.via.push(terser);
+  r = fixableAdvisories(vulnerabilities, options);
+  assert.deepEqual(r.fixable.map(a => a.url), [url(OTHER)]); // 同じ部品の別の勧告（moderate）は数える
+  r = fixableAdvisories(vulnerabilities, { ...options, today: '2026-12-19' });
+  assert.deepEqual(r.fixable.map(a => a.url).sort(), [url(GHSA), url(OTHER)].sort()); // 期限が切れた例外の high も数える
+});
+
+test('厳密監査は、形が不正なnpm auditの報告を、見落としのまま成功にしない', () => {
+  const bad = {
+    'viaが空': { a: entry('moderate', []) },
+    'viaが配列でない': { a: { ...entry('moderate', []), via: 'a' } },
+    '存在しない部品を指す': { a: entry('moderate', ['missing']) },
+    '勧告がnull': { a: entry('moderate', [null]) },
+    '勧告のURLが文字列でない': { a: entry('moderate', [{ ...terser, url: 42 }]) },
+    '勧告の重要度が不正': { a: entry('moderate', [{ ...terser, severity: 'severe' }]) },
+    '修正候補が配列': { a: { ...entry('moderate', [terser]), fixAvailable: [] } },
+    '修正候補がない': { a: { ...entry('moderate', [terser]), fixAvailable: undefined } },
+    '勧告に行き着かない循環': { a: entry('moderate', ['b']), b: entry('moderate', ['a']) },
+    '勧告に行き着かない部品が混ざる': { a: entry('moderate', [terser]), b: entry('low', ['c']), c: entry('low', ['b']) },
+  };
+  for (const [label, vulnerabilities] of Object.entries(bad)) assert.throws(() => fixableAdvisories(vulnerabilities), /npm audit.*不正/, label);
+  // 正しい形（勧告を持つ部品と、それを経由する親）は、同じ勧告を1件にまとめて返す
+  const r = fixableAdvisories({ terser: { ...entry('moderate', [terser]), fixAvailable: fix }, wrapper: { ...entry('moderate', ['terser']), fixAvailable: fix } });
+  assert.deepEqual(r.fixable.map(a => a.url), [`https://github.com/advisories/${OTHER}`]);
+});
+
+test('厳密監査で報告の形が不正なら、そのプロジェクトを失敗にする。通常のPR監査は変わらない', t => {
+  const f = environment(t); f.project('.');
+  const vulnerabilities = { a: entry('moderate', ['missing']) };
+  const strict = strictRun(f, vulnerabilities);
+  assert.equal(strict.status, 1);
+  assert.match(strict.stderr, /FAIL "\.": npm auditの原因の参照先が不正/);
+  assert.equal(f.run(auditOf(vulnerabilities).stdout, 1).status, 0);
+});
+
+test('未知の引数はnpmを起動する前に使い方を表示して終了する', t => {
+  const f = environment(t);
+  const r = f.run(report(), 0, 0, '--unknown');
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /使い方: .*--strict/);
+});
+
+test('厳密監査でも修正版のないcriticalは失敗し、同じプロジェクトの失敗を二重に数えない', t => {
+  const f = environment(t); f.project('.');
+  const critical = { blocker: entry('critical', [advisory(OTHER, 'critical')]) };
+  assert.equal(strictRun(f, critical).status, 1);
+  const r = strictRun(f, {
+    ...critical,
+    terser: { ...entry('moderate', [{ ...terser, url: 'https://github.com/advisories/GHSA-1111-2222-3333' }]), fixAvailable: fix },
+  });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /依存監査（厳密）: 1プロジェクト、失敗1件\n$/);
 });
