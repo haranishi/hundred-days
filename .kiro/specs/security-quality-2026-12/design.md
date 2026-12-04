@@ -24,7 +24,10 @@
 - `.github/dependabot.yml`：`package-ecosystem: npm`、`open-pull-requests-limit: 0`（バージョン更新を止める。セキュリティ更新は別枠で固定10本まで）、`groups.security.applies-to: security-updates`・`patterns: ["*"]`、`rebase-strategy: disabled`（CIが長く、更新のたびに走り直すのを避ける）、`commit-message.prefix: "fix(deps)"`。`directories` は生成。
 - `scripts/sync-dependabot.mjs`：`discoverProjects` の結果から `dependabot.yml` を書く。`--check` は差があれば終了コード1。`npm run deps:sync`。
 - `ci-deploy.yml`：私的NG語スキャンの条件に `github.actor != 'dependabot[bot]'` を足す。公開スキャン・gitleaks・単体・監査・ビルド・ブラウザ試験は省かない。mainへのマージ後の push では全スキャンが走る。
-- `audit-dependencies.mjs --strict`：通常の判定に加え、重要度を問わず `fixAvailable` が偽でない勧告が残るプロジェクトを失敗にする。直せないものは「注記」として出し、失敗にしない。`dependency-audit.yml`（毎日）だけが使う。
+- `audit-dependencies.mjs --strict`：通常の判定に加え、重要度を問わず `fixAvailable` が偽でない勧告が残るプロジェクトを失敗にする。直せないものは「注記」として出し、失敗にしない（high・critical は通常の判定で失敗のまま）。`dependency-audit.yml`（毎日）だけが使う。
+  - 同じ勧告は URL で1件にまとめる。有効な例外で合格の high は、直せる候補があっても数えない（同じ部品の別の勧告は数える）。
+  - 報告の形が不正（`via` が空・配列でない・存在しない部品を指す、勧告に行き着かない部品、修正候補が不正）なら、見落としで成功にせず失敗に倒す。
+  - 表示は、勧告の ID・重要度・部品・影響する版の範囲だけ。npm の勧める版は出さない（下の落とし穴）。
 
 ## 検討して捨てた案
 - **auto-triage で開発用の警告を自動却下**：タブは静かになるが、この repo の方針（開発用の道具も供給網の入口）に反し、直さないまま隠す。
@@ -38,3 +41,5 @@
 - Dependabot が起こしたワークフローは、Actions のシークレットを読めず、`GITHUB_TOKEN` は読み取りのみ。シークレットを前提にしたステップは必ず落ちる。
 - 公開物に入る依存（Day076 の dompurify など）の更新は、Dependabot のPRだけでは完結せず、再現性検査で赤くなる。手引きの手順で作り直す。
 - 修正版が親の固定・`overrides` に阻まれる型（Day079 の terser）は、Dependabot では直せない。毎日の監査が残りを知らせる。
+- `npm audit` の `fixAvailable` は、最新側の版や親の引き下げを勧めることがある（Day079 は `@opennextjs/cloudflare@0.2.1`、dompurify は最小の 3.5.0 でなく 3.5.1）。直す版の根拠にせず、手引きの規則（最小の修正版・公開から3日以上）で選ぶ。直せるかどうかの判定（偽かどうか）にだけ使う。
+- Dependabot のアラート API は、`state=all` を受け付けず空の配列を返す。`state=open,fixed,dismissed,auto_dismissed` と並べる。
