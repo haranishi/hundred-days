@@ -1,9 +1,14 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const groups = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
 const ordered = value => JSON.stringify(Object.entries(value ?? {}).sort(([a], [b]) => a.localeCompare(b)));
-export function discoverProjects(root, files) {
+function projectFiles(root) {
+  return execFileSync('git', ['ls-files', '-z', '-c', '-o', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
+}
+
+export function discoverProjects(root, files = projectFiles(root)) {
   const paths = [...new Set(files)].filter(file => /(^|\/)package(?:-lock)?\.json$/.test(file)
     && !/(^|\/)(node_modules|\.git)\//.test(file) && existsSync(join(root, file)));
   const projects = new Set(paths.filter(p => p.endsWith('package-lock.json')).map(dirname));
@@ -74,6 +79,49 @@ export function excusedPackages(vulnerabilities, { exceptions = AUDIT_EXCEPTIONS
     for (const name of excused) if (!grounded.has(name)) { excused.delete(name); changed = true; }
   }
   return excused;
+}
+
+// 厳密監査用。重要度を問わず、勧告を「直せる／直せない」に分ける（勧告は via の中のオブジェクト）。
+// - 同じ勧告は複数の部品に現れるので、URL で1件にまとめる。直せる候補（版が分かるもの）を優先して残す。
+// - 有効な例外で合格になる high は、直せる候補があっても数えない（例外の趣旨を保つ）。同じ部品の別の勧告は数える。
+// - 報告の形が不正なとき（via が空・配列でない・存在しない部品を指す・勧告に行き着かない部品・修正候補が不正）は、
+//   見落としのまま成功にしないよう例外を投げる。
+export function fixableAdvisories(vulnerabilities, options) {
+  const excused = excusedPackages(vulnerabilities, options);
+  const invalid = what => Error(`npm auditの${what}が不正`);
+  const entries = Object.entries(vulnerabilities);
+  const byUrl = new Map(), grounded = new Set();
+  for (const [name, entry] of entries) {
+    const fix = entry?.fixAvailable;
+    if (!Array.isArray(entry?.via) || !entry.via.length) throw invalid('原因');
+    if (typeof fix !== 'boolean' && (!fix || typeof fix !== 'object' || Array.isArray(fix))) throw invalid('修正候補');
+    for (const advisory of entry.via) {
+      if (typeof advisory === 'string') {
+        if (!Object.hasOwn(vulnerabilities, advisory)) throw invalid('原因の参照先');
+        continue;
+      }
+      if (!advisory || typeof advisory !== 'object' || Array.isArray(advisory)) throw invalid('勧告');
+      if (advisory.severity === 'info') continue;
+      const { url, severity } = advisory;
+      if (typeof url !== 'string' || !url || !['low', 'moderate', 'high', 'critical'].includes(severity)) throw invalid('勧告');
+      grounded.add(name);
+      if (fix && severity === 'high' && excused.has(name)) continue;
+      const existing = byUrl.get(url);
+      if (!existing || (!existing.fix && fix) || (!existing.fix?.version && fix?.version)) {
+        byUrl.set(url, { url, severity, name: advisory.name ?? name, range: advisory.range, fix });
+      }
+    }
+  }
+  // 部品の重要度は勧告から伝わる。勧告に行き着かない部品（互いだけを参照する循環など）は、見落としの疑いがあるので止める。
+  for (let more = true; more;) {
+    more = false;
+    for (const [name, entry] of entries) {
+      if (!grounded.has(name) && entry.via.some(item => typeof item === 'string' && grounded.has(item))) { grounded.add(name); more = true; }
+    }
+  }
+  if (entries.some(([name, entry]) => entry.severity !== 'info' && !grounded.has(name))) throw invalid('部品（勧告に行き着かない）');
+  const advisories = [...byUrl.values()];
+  return { fixable: advisories.filter(item => item.fix), unfixable: advisories.filter(item => !item.fix) };
 }
 
 // 例外の状態を、CIのログに出す1行ずつの文にする（期限が近い・切れたことに気づくため）。

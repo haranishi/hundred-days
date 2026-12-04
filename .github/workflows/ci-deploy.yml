@@ -46,8 +46,10 @@ jobs:
         run: npm run precheck -- --public
 
       # 非公開のNGワードは同一リポジトリのPR・mainだけで検査する。
+      # DependabotのPRではActionsのシークレットが空になり、この検査が必ず失敗するため省く。
+      # 公開スキャンはPRでも実行し、mainへのマージ後のpushでは全スキャンを実行する。
       - name: Run private pre-publish scan
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
         env:
           PRECHECK_NG_PATTERNS: ${{ secrets.PRECHECK_NG_PATTERNS }}
         run: |

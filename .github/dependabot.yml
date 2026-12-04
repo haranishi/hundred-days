@@ -1,0 +1,40 @@
+# このファイルは `npm run deps:sync` が生成する。手で直さない（scripts/sync-dependabot.mjs）。
+# 目的：Dependabot のセキュリティ更新だけを受ける。バージョン更新は出さない。
+# - open-pull-requests-limit: 0 … バージョン更新を止める。セキュリティ更新は別枠（固定10本）で、この値に縛られない。
+# - 更新先は「勧告を直す最小の版」。cooldown（公開から3日）はセキュリティ更新には効かない。
+# - rebase-strategy: disabled … CIが長いので、mainが進むたびの自動の再基点を止める。必要なら PR に `@dependabot rebase` と書く。
+# - 公開物に入る依存（Day076 の dompurify など）は PR だけでは直らない。手引き .kiro/steering/dependency-updates.md を見る。
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories:
+      - "/"
+      - "/day-044-train-here"
+      - "/day-056-dragon-rush/source"
+      - "/day-058-meisho-kumitate/source"
+      - "/day-059-kuchi-sanmai/source"
+      - "/day-061-kumimae/source"
+      - "/day-064-breach-atlas/source"
+      - "/day-068-timetable-alibi/tools/promo"
+      - "/day-076-henkan-desk/source"
+      - "/day-079-futsu-run/source"
+      - "/day-080-fifth-prince/source"
+      - "/day-080-fifth-prince/tools/promo"
+      - "/day-081-pagecrate/tools/promo"
+      - "/day-082-kageuchi/source"
+      - "/day-084-airpresenter/source"
+      - "/day-084-airpresenter/web"
+      - "/day-089-frostline/source"
+      - "/day-092-shuwa/source"
+      - "/day-094-super-yaritai/source"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    rebase-strategy: disabled
+    commit-message:
+      prefix: "fix(deps)"
+    groups:
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"
