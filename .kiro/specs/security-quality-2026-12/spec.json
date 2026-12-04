@@ -1,19 +1,29 @@
 {
   "feature_name": "security-quality-2026-12",
   "language": "ja",
-  "phase": "implementing",
+  "phase": "implemented-verified",
   "created_at": "2026-12-04",
   "approvals": {
     "requirements": { "generated": true, "approved": true },
     "design": { "generated": true, "approved": true },
     "tasks": { "generated": true, "approved": true }
   },
-  "approval_basis": "本人の「Security and Qualityを直し、原因を説明し、設計が原因なら一元化・統一化してほしい」という明示依頼による。GitHub の設定変更（セキュリティ更新の有効化）だけは、マージ後に本人へ確認する。",
+  "approval_basis": "本人の「Security and Qualityを直し、原因を説明し、設計が原因なら一元化・統一化してほしい」という明示依頼による。GitHub の設定変更（セキュリティ更新の有効化）は、本人へ確認し、承認を得て行った（2026-12-04）。",
   "updated_at": "2026-12-04",
   "delivery": {
     "repository": "haranishi/hundred-days",
     "base": "main",
-    "branch": "fix/security-quality-2026-12-04",
-    "remote_evidence": "PR checks, merge state and the Dependabot alerts API are the authoritative record"
+    "branches": ["fix/security-quality-2026-12-04", "feat/dependency-automation-2026-12-04"],
+    "pull_requests": [249, 250],
+    "merged": ["a50dbbb (2026-12-04 12:57 JST)", "22ff9f5 (2026-12-04 13:27 JST)"],
+    "remote_evidence": "PR checks, merge state, the deployment run and the Dependabot alerts and settings API are the authoritative record"
+  },
+  "validation": {
+    "status": "verified",
+    "pr1": "audit:deps は19件すべて0件。ロック差分をレジストリと照合して問題0。サイト全体のビルドは Day076 の公開物を除き全ファイル一致。CI 全合格。本番の Day076 が DOMPurify 3.5.0 を配信し、古い部品は 404",
+    "pr2": "単体試験 6,712件成功・失敗0。実装を10か所壊して全検出。設定ファイルは SchemaStore の定義で0件のエラー。main の厳密な定期監査が19件すべて合格",
+    "independent_review": "PR1 は使っていない（決定的な検査と CI で確認）。PR2 は別系統（Antigravity・最上位の設定）を1回受け、指摘5件を反映",
+    "alerts": "マージの12秒後に terser の5件が fixed。開いているアラート0件・手動の却下0件",
+    "not_verified": "本物の Dependabot の PR の出方。バージョン更新を止めているため、次の勧告が届くまで確かめられない"
   }
 }
