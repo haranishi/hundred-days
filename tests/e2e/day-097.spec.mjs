@@ -24,7 +24,8 @@ async function open(page, hash = '', query = 'debug=1') {
   const externals = () => requests.filter((u) => !/^(data:|blob:|about:)/.test(u) && new URL(u).origin !== origin);
   return { errors, externals };
 }
-const ready3d = (page) => expect(page.locator('body')).toHaveAttribute('data-ready', 'true', READY);
+// 入口と前置きでも data-ready は true。画面遷移前の値を拾わないようにする。
+const ready3d = (page) => expect(page.locator('body[data-route="guide"]')).toHaveAttribute('data-ready', 'true', READY);
 const cards = (page) => page.locator('[data-testid^="species-card-"]');
 
 test('試験用フックなし（利用者が開く経路）: 入口→アジを選ぶ→始める→3Dが出て、エラー0・外部通信0・フックは公開されない', async ({ page }) => {

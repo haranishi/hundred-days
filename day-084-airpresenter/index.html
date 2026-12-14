@@ -919,10 +919,13 @@
     #conversionPreview::backdrop, #importProgress::backdrop { background:rgba(0,0,0,.85); }
     .preview-header h2 { font-size:22px; margin-bottom:12px; }
     .preview-header p { font-size:13px; color:#b2bdcf; line-height:1.8; }
+    [data-action="addPdf"] { color:#fff; font-size:13px; font-weight:600; padding:8px 14px; border-color:#64748b; white-space:nowrap; }
+    .preview-header .intro-row { margin-bottom:10px; }
+    .preview-header .intro-row h2 { margin:0; }
     #previewPages { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; padding:20px 0; }
     #previewPages figure { margin:0; min-width:0; }
     #previewPages img { width:100%; background:#000; border-radius:8px; display:block; }
-    #previewPages figcaption { margin-top:6px; font-size:12px; color:#cbd5e1; }
+    #previewPages figcaption { margin-top:6px; font-size:12px; color:#cbd5e1; overflow-wrap:anywhere; }
     .preview-actions { position:sticky; bottom:-24px; padding:16px 0; display:flex; gap:12px; justify-content:flex-end; background:#14161c; flex-wrap:wrap; }
     #importProgress { width:min(500px,92vw); padding:28px; }
     #importProgress h2 { font-size:22px; line-height:1.5; margin:12px 0; }
@@ -1008,8 +1011,10 @@
       <button class="tab-btn" id="tabRemote" data-action="setMode" data-value="remote">スマホ単体</button>
     </div>
 
-    <div style="display: flex; align-items: center; gap: 12px;">
+    <div style="display: flex; align-items: center; gap: 12px; flex-wrap:wrap;">
       <button class="btn-fullscreen-toggle" id="choosePdf" data-action="chooseFile" data-upload>資料を選ぶ</button>
+      <button class="btn-tool" id="addPdfToDeck" data-action="addPdf" data-upload hidden>＋ PDFを追加</button>
+      <input type="file" id="addPdfPicker" accept=".pdf" multiple data-upload hidden>
       <button class="btn-fullscreen-toggle" data-action="toggleFullscreen" title="スライドを全画面で大迫力プレゼン表示">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
           <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
@@ -1074,11 +1079,11 @@
             </div>
             <h3 style="font-size: 16px; font-weight: 700; margin-bottom: 6px;">PowerPoint・PDFをドロップ</h3>
             <p style="font-size: 12px; color: var(--text-muted); max-width: 440px; margin-bottom: 16px; line-height: 1.6;">
-              PPTX・PPT・PDFをそのまま選べます。最大25 MiB・100ページ。このPC内で表示の準備を行います。
+              PDFはまとめて選ぶとファイル名順に並びます。確認画面で1件ずつ追加もできます。PowerPoint（PPTX・PPT）は1件ずつ。合計25 MiB・100ページまで。
             </p>
             <label class="btn-tool" style="cursor: pointer; padding: 8px 18px; background: var(--brand-red); color:#fff; font-weight:600; font-size:12px;">
               ファイルを選択
-              <input type="file" id="filePicker" accept=".pdf,.pptx,.ppt" style="display:none;">
+              <input type="file" id="filePicker" accept=".pdf,.pptx,.ppt" multiple style="display:none;">
             </label>
             <button class="btn-tool" data-action="hideDropZone" style="margin-top: 14px; background:transparent; border:none; color:var(--text-dim); text-decoration:underline;">
               閉じる・現在の資料を続ける
@@ -1144,7 +1149,7 @@
           <div class="intro-row"><div><h2>資料を開いて、QRで接続。</h2><p>スマホでQRを読み取ってください。元の資料はPC内で表示し、プレビューとカンペは暗号化して中継します。</p></div>
             <button class="btn-tool" data-action="chooseFile" data-upload>資料を選ぶ</button>
           </div>
-          <p class="helper-text browser-intro">PCでPowerPointやPDFを選び、スマホでQRを読み取る。インストール不要。</p>
+          <p class="helper-text browser-intro">PDFはまとめて選ぶとファイル名の番号順に並びます。1件ずつ選ぶときは、確認画面の「PDFを追加」を使えます。PowerPointは1件ずつ。合計25 MiB・100ページまで。インストール不要。</p>
           <div class="intro-row session-actions"><button class="btn-tool" id="endSession" data-action="endSession">接続を終了</button><button class="btn-tool" id="restartSession" data-action="restartSession" hidden>新しく始める</button><span class="helper-text">接続は最長4時間です。</span></div>
           <div id="importStatus" hidden><span id="importStatusSummary" role="status"></span><button id="importStatusButton" class="btn-tool" data-action="openImportStatus">進行状況を見る</button></div>
           <details id="pdfHelp"><summary>PowerPointの表示とフォントについて</summary>
@@ -1300,8 +1305,12 @@
     <div class="import-actions"><button id="importCancel" class="btn-tool" data-action="cancelImport" hidden>読込を取り消す</button><button id="importRetry" class="btn-fullscreen-toggle" data-action="retryImport" hidden>再試行する</button><button id="importHide" class="btn-tool" data-action="hideImportProgress">現在の資料に戻る</button></div>
   </dialog>
   <dialog id="conversionPreview" aria-labelledby="previewHeading">
-    <div class="preview-header"><h2 id="previewHeading">資料を確認</h2>
-      <p>全ページを確認してから切り替えます。取消すると、今の資料を続けられます。</p></div>
+    <div class="preview-header">
+      <div class="intro-row"><h2 id="previewHeading">資料を確認</h2>
+        <button class="btn-tool" id="addPdfToPreview" data-action="addPdf" data-upload hidden>＋ PDFを追加</button>
+      </div>
+      <p id="previewAddHint" hidden>この画面にPDFをドロップしても末尾に追加できます。複数を同時に追加すると、その分だけファイル名順に並びます。</p>
+    </div>
     <p id="previewStatus" role="status"></p>
     <div id="previewPages"></div>
     <div class="preview-actions"><button class="btn-tool" data-action="chooseAnotherFile" data-upload>別の資料を選ぶ</button><button id="discardPreview" class="btn-tool" data-action="discardPreview">取消・元の資料を続ける</button><button id="acceptPreview" class="btn-fullscreen-toggle" data-action="acceptPreview">この資料で発表する</button></div>

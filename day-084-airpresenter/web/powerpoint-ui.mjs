@@ -31,8 +31,10 @@ try{
  step('pptx-preview-adopt');
  await host.locator('#filePicker').setInputFiles(join(here,'test-fixtures/japanese-presentation.pptx'));
  await expect(host.locator('#conversionPreview')).toBeVisible({timeout:60000});await expect(host.locator('#acceptPreview')).toBeEnabled({timeout:20000});
+ await expect(host.locator('#addPdfToPreview')).toBeHidden();
  assert.equal(await host.locator('#previewPages img').count(),3);
  await host.locator('#acceptPreview').click();await expect(host.locator('#footerCounter')).toHaveText('1 / 3');await expect(phone.locator('#remoteSlide')).toHaveText('1 / 3');
+ await expect(host.locator('#addPdfToDeck')).toBeHidden();
  await expect(host.locator('dialog[open]')).toHaveCount(0);assert.equal(await host.locator('iframe').count(),0);
  await phone.locator('#btnNext').click();await expect(host.locator('#footerCounter')).toHaveText('2 / 3');
  step('explicit-pc-fonts');await host.locator('#pdfHelp summary').click();

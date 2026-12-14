@@ -73,7 +73,11 @@ flowchart LR
 - request(resource,options)は既存app.jsの/api/info, command, upload, accept, discard, qrcodeとスライド画像のResponseをブラウザ内で返す。/api/uploadのfileはfetchで送らずPDF importへ渡す。
 - PC内stateは既存{revision,current,total,slides,notes,isBlackout,presentation,laser,timer,import,peers,serverNow}を継承。PCだけが書く。wire STATE/ACKはnotesとslidesを現在ページだけ入れた長さtotalの配列に投影し、他ページの内容を送らない。ノートは4000 UTF16単位以内・画像は20KiB以下のJPEG。
 - JSON平文はUTF8で47KiB以下を暗号化前に検証する。現在ノート（最大12KiB）＋縮小画像dataURL（約27KiB）＋100個の空配列要素とメタデータでこの上限に収まる。暗号文base64/iv/from込みで64KiB以下。大きい画像は品質/寸法を落として20KiB以下にする。100ページ×最大ノート＋画像の上限試験を必須にする。
-- PDFは25MiB/100page、単一canvasで順番に描画しBlobで保持。PNGは長辺1920px以下、合計出力120MiB以下。JPEG縮小画像はcurrentだけ暗号化して送る。
+- PDFが分かれていても結合の手作業を省けるよう、選択とドロップは1回ごとに全件を受け取る。ファイル名はPC内だけで数値順に比較し、同順位なら受け取った順を保つ。PowerPointの変換は従来どおり単独で行う。
+- PDFは1件ずつ開き、1件の描画が終わるたびにcanvasとWorkerを解放する。選択全体で原本25 MiB、100ページ、長辺1920pxのPNG合計120 MiBを上限とする。スマホへは現在のページの縮小画像だけを暗号化して送る。
+- 選択前に並び順を案内し、総ページ数が確定するまでは処理中のファイル番号を示す。すべて成功してから1つのプレビューを出す。失敗時は途中までの画像を破棄し、発表中の資料を守る。
+- 手元のPDFを順に足せるよう、確認画面とPCの資料選択欄に「PDFを追加」を置く。確認画面へのドロップでも追加する。ファイル名はPCの確認画面だけに表示し、スマホと共有する状態には含めない。
+- 追加分だけを描画し、元のページ画像を参照する別の候補を作る。失敗・中断時は追加前の候補に戻す。発表中の資料に追加したときは、既存ページの識別子を引き継ぎ、表示位置、暗転、保存済みと編集中のカンペを保つ。
 - pending deckはactiveと分け、全ページを確認後に採用。取消/失敗はactiveを維持。採用後に旧blob/workerを解放する。
 - NEXT/PREV/BLACKOUT/PRESENTATION/LASER/TIMER/NOTEを既存ルールで検証する。NOTEはhostのみ、pointerは更新が止まると消灯する。
 - PDF・カンペはページメモリに保持。再読込すると選び直す旨を明示。終了は認証DELETEとローカル全資源解放。
@@ -89,7 +93,7 @@ flowchart LR
 | 要件 | 実装と検証 |
 |---|---|
 | 1.1,1.2,1.3 | UI・Relay・公開URLの2ブラウザ操作、静的配布だけの画面でないこと |
-| 2.1,2.2,2.3,2.4 | PDF import・Browser API・日本語PDFと失敗/取消/採用E2E |
+| 2.1〜2.7 | PDF import・Browser API・複数PDFの選択とドロップ、順次追加・順序・上限・失敗・取消・採用の検証 |
 | 3.1,3.2,3.3 | Relay auth・Secure session・コマンド/別部屋/暗号のruntime試験 |
 | 3.4,3.5 | 再接続・id重複排除・pointer/期限/終了のE2E |
 | 4.1,4.2,4.3,4.4 | 3幅/キーボード/全画面、制限、公開ゲート・全体CI・独立レビュー・本番接続 |
