@@ -161,11 +161,86 @@ try {
   await expect(host.locator('dialog[open]')).toHaveCount(0);
   await expect(host.locator('#footerCounter')).toHaveText('1 / 3');
   await expect(host.locator('#dropOverlay')).toBeHidden();
+  step('multiple-pdfs-picker');
+  const pdfBytes = await readFile(fixture);
+  const files = ['10.pdf','2.pdf'].map(name => ({name,mimeType:'application/pdf',buffer:pdfBytes}));
+  const chooseAdditional = async (selector, file) => {
+    const [picker] = await Promise.all([host.waitForEvent('filechooser'),host.locator(selector).click()]);
+    assert.ok(picker.isMultiple());
+    assert.equal(await picker.element().getAttribute('accept'),'.pdf');
+    await picker.setFiles(file);
+  };
+  const dropPdfs = selector => host.evaluate(({data,selector}) => {
+    const transfer = new DataTransfer();
+    const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+    for (const name of ['10.pdf','2.pdf']) transfer.items.add(new File([bytes], name, {type:'application/pdf'}));
+    const options = {bubbles:true, cancelable:true, dataTransfer:transfer};
+    window.dispatchEvent(new DragEvent('dragover', options));
+    document.querySelector(selector).dispatchEvent(new DragEvent('drop', options));
+  }, {selector,data:pdfBytes.toString('base64')});
+  await host.locator('#filePicker').setInputFiles(files);
+  await expect(host.locator('#conversionPreview')).toBeVisible({timeout:20000});
+  await expect(host.locator('#previewPages img')).toHaveCount(6);
+  await expect(host.locator('#previewStatus')).toContainText('PDF 2件');
+  await host.locator('#discardPreview').click();
+  await expect(host.locator('dialog[open]')).toHaveCount(0);
+  await expect(host.locator('#filePicker')).toBeEnabled();
+  await expect(host.locator('#footerCounter')).toHaveText('1 / 3');
+  step('multiple-pdfs-drop');
+  await dropPdfs('#dropOverlay');
+  await expect(host.locator('#conversionPreview')).toBeVisible({timeout:20000});
+  await expect(host.locator('#previewPages img')).toHaveCount(6);
+  await expect(host.locator('#acceptPreview')).toBeEnabled();
+  await host.locator('#acceptPreview').click();
+  await expect(host.locator('dialog[open]')).toHaveCount(0);
+  step('multiple-pdfs-remote-navigation');
+  await expect(phone.locator('#remoteSlide')).toHaveText('1 / 6');
+  for (let page=2;page<=4;page++) {
+    await phone.locator('#btnNext').click();
+    await expect(host.locator('#footerCounter')).toHaveText(page+' / 6');
+    await expect(phone.locator('#remoteSlide')).toHaveText(page+' / 6');
+  }
+  await phone.locator('#btnPrev').click();
+  await expect(host.locator('#footerCounter')).toHaveText('3 / 6');
+  step('append-to-preview');
+  await host.locator('#filePicker').setInputFiles(files[0]);
+  await expect(host.locator('#conversionPreview')).toBeVisible();
+  await chooseAdditional('#addPdfToPreview',files[1]);
+  await expect(host.locator('#previewStatus')).toContainText('PDF 2件・全6ページ');
+  const captions = host.locator('#previewPages figcaption');
+  await expect(captions.first()).toContainText('10.pdf');
+  await expect(captions.last()).toContainText('2.pdf');
+  const broken = {...files[1],buffer:Buffer.from('broken')};
+  await chooseAdditional('#addPdfToPreview',broken);
+  await expect(host.locator('#previewStatus')).toContainText('追加前の6ページ');
+  await expect(host.locator('#acceptPreview')).toBeEnabled();
+  await dropPdfs('#conversionPreview');
+  await expect(host.locator('#previewStatus')).toContainText('PDF 4件・全12ページ');
+  await expect(captions.nth(6)).toContainText('2.pdf');
+  await expect(captions.last()).toContainText('10.pdf');
+  await host.locator('#discardPreview').click();
+  await expect(host.locator('#footerCounter')).toHaveText('3 / 6');
+  step('append-to-active-pdf');
+  await host.locator('#noteEditor').fill(note);
+  await host.locator('#saveNote').click();
+  await expect(phone.locator('#speakerNote')).toHaveText(note);
+  await host.locator('#noteEditor').fill('保存前のカンペ');
+  await chooseAdditional('#addPdfToDeck',broken);
+  await expect(host.locator('#importRetry')).toHaveText('追加するPDFを選ぶ');
+  await chooseAdditional('#importRetry',files[1]);
+  await expect(host.locator('#previewStatus')).toContainText('PDF 3件・全9ページ');
+  await host.locator('#acceptPreview').click();
+  await expect(host.locator('dialog[open]')).toHaveCount(0);
+  await expect(host.locator('#footerCounter')).toHaveText('3 / 9');
+  await expect(phone.locator('#remoteSlide')).toHaveText('3 / 9');
+  await expect(phone.locator('#speakerNote')).toHaveText(note);
+  await expect(host.locator('#noteEditor')).toHaveValue('保存前のカンペ');
+  await expect(phone.locator('#addPdfToDeck')).toBeHidden();
   step('responsive-and-public-share');
   for(const width of [390,768,1440]){
    await host.setViewportSize({width,height:width===390?844:1000});await wait(100);
    assert.ok(await host.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-   for(const selector of ['#choosePdf','#endSession','#saveNote','.remote-extras button','summary']){
+   for(const selector of ['#choosePdf','#addPdfToDeck','#endSession','#saveNote','.remote-extras button','summary']){
     for(const box of await host.locator(selector).evaluateAll(elements=>elements.filter(el=>el.getClientRects().length).map(el=>({w:el.getBoundingClientRect().width,h:el.getBoundingClientRect().height}))))assert.ok(box.w>=44&&box.h>=44,selector+' must offer a 44px target');
    }
    await capture(width);

@@ -102,12 +102,12 @@ async function request(page, resource, body, method = body === undefined ? 'GET'
   },{resource,body,method});
 }
 async function command(page, body) {return request(page,'/api/command',body);}
-async function upload(page, bytes, name='slides.pdf', id='import-for-test') {
-  return page.evaluate(async ({bytes,name,id}) => {
+async function upload(page, bytes, name='slides.pdf', id='import-for-test', appendTo) {
+  return page.evaluate(async ({bytes,name,id,appendTo}) => {
     const file=new File([Uint8Array.from(atob(bytes),c=>c.charCodeAt(0))],name,{type:'application/pdf'});
-    const result=await api.request('/api/upload?filename='+encodeURIComponent(name),{method:'POST',headers:{'X-AirPresenter-Import':id},body:file});
+    const result=await api.request('/api/upload?filename='+encodeURIComponent(name),{method:'POST',headers:{'X-AirPresenter-Import':id},body:file,appendTo});
     return {status:result.status,value:await result.json()};
-  },{bytes:Buffer.from(bytes).toString('base64'),name,id});
+  },{bytes:Buffer.from(bytes).toString('base64'),name,id,appendTo});
 }
 async function closePages(...pages) {
   for (const page of pages) {
@@ -244,6 +244,121 @@ test('PDF import renders Japanese pages locally, reports real progress and prese
   } finally {await closePages(phone,pc);}
 });
 
+test('multiple PDFs form one ordered candidate and failures keep the active slides and notes', async () => {
+  const pc = await host();
+  const batch = entries => pc.evaluate(async files => {
+    const body = files.map(([name, data]) => new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], name));
+    const response = await api.request('/api/upload', {method:'POST', body});
+    return {status:response.status, value:await response.json()};
+  }, entries.map(([name, bytes]) => [name, bytes.toString('base64')]));
+  try {
+    const wide = pdf(1), tall = pdf(2, {width:720,height:1280});
+    const candidate = await batch([['10_終わり.pdf', wide], ['2_本編.PDF', tall]]);
+    assert.equal(candidate.status, 200);
+    const {preview, state} = candidate.value;
+    assert.equal(preview.total, 3);
+    assert.equal(state.total, 5, 'the sample is still live before acceptance');
+    const sizes = await pc.evaluate(async slides => {
+      const result = [];
+      for (const slide of slides) {
+        const bitmap = await createImageBitmap(await (await api.request(slide)).blob());
+        result.push([bitmap.width,bitmap.height]);
+        bitmap.close();
+      }
+      return result;
+    }, preview.slides);
+    assert.deepEqual(sizes, [[1080,1920],[1080,1920],[1920,1080]]);
+    const progress = await pc.evaluate(() => snapshots.map(s => s.import).filter(p => p?.stage === 'rendering'));
+    assert.ok(progress.some(p => p.fileIndex === 1 && p.fileCount === 2 && p.completed === 2 && p.total === null));
+    assert.ok(progress.some(p => p.fileIndex === 2 && p.completed === 3 && p.total === 3));
+    assert.doesNotMatch(JSON.stringify(progress), /本編|終わり/);
+    const accepted = await request(pc, '/api/accept', {id:preview.id});
+    await command(pc, {type:'NEXT'});
+    await command(pc, {type:'NOTE',page:1,text:'メモ'});
+    for (const [name, bytes, status, message] of [
+      ['2.pptx', wide, 415, /PDFだけ/],
+      ['2.pdf', Buffer.alloc(0), 422, /2件目/],
+      ['2.pdf', Buffer.from('broken'), 422, /2件目/],
+      ['2.pdf', pdf(100), 413, /100ページ/]
+    ]) {
+      const failure = await batch([['1.pdf',wide],[name,bytes]]);
+      assert.equal(failure.status, status);
+      assert.match(failure.value.error, message);
+      const info = (await request(pc,'/api/info')).value;
+      assert.equal(info.preview, null);
+      assert.deepEqual(info.state.slides, accepted.value.state.slides);
+      assert.equal(info.state.current, 1);
+      assert.equal(info.state.notes[1], 'メモ');
+    }
+    const tooBig = await pc.evaluate(async () => {
+      const part = new File([new Uint8Array(13*1024*1024)], 'part.pdf');
+      return (await api.request('/api/upload', {method:'POST', body:[part,part]})).status;
+    });
+    assert.equal(tooBig, 413, 'the input budget covers all selected files');
+    const cancelled = await pc.evaluate(async bytes => {
+      const controller = new AbortController();
+      const body = ['1.pdf','2.pdf'].map(name => new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], name));
+      try {
+        await importPdf(body, {signal:controller.signal, onProgress(progress) {
+          if (progress.fileIndex === 2 && progress.stage === 'preparing') controller.abort();
+        }});
+      } catch (error) {return error.name;}
+    }, wide.toString('base64'));
+    assert.equal(cancelled, 'AbortError');
+  } finally {await closePages(pc);}
+});
+
+test('append PDFs to a preview or presentation without losing pages, notes or the current position', async () => {
+  const pc = await host();
+  let phone;
+  try {
+    const first = (await upload(pc,pdf(2),'10_前半.pdf','first')).value.preview;
+    const append = (id, bytes, name='2_後半.pdf') => upload(pc,bytes,name,'addition',id);
+    const second = (await append(first.id,pdf(1))).value.preview;
+    assert.equal(second.total,3);
+    assert.deepEqual(second.pdfFiles,[{name:'10_前半.pdf',count:2},{name:'2_後半.pdf',count:1}]);
+    assert.equal((await append(first.id,pdf(1))).status,409,'a stale preview cannot replace the current one');
+    assert.equal((await append(second.id,pdf(1),'wrong.pptx')).status,415);
+    assert.equal((await append(second.id,Buffer.from('broken'))).status,422);
+    assert.equal((await append(second.id,pdf(98))).status,413);
+    const tooLarge = await pc.evaluate(async appendTo => {
+      const body = new File([new Uint8Array(25*1024*1024)],'limit.pdf');
+      return (await api.request('/api/upload',{method:'POST',body,appendTo})).status;
+    },second.id);
+    assert.equal(tooLarge,413,'input budget includes previous selections');
+    const cancelled = await pc.evaluate(async ({appendTo,bytes}) => {
+      const controller = new AbortController();
+      const body = new File([Uint8Array.from(atob(bytes),c=>c.charCodeAt(0))],'cancel.pdf');
+      const pending = api.request('/api/upload',{method:'POST',body,appendTo,signal:controller.signal});
+      controller.abort();
+      try {await pending;} catch (error) {return error.name;}
+    },{appendTo:second.id,bytes:pdf(1).toString('base64')});
+    assert.equal(cancelled,'AbortError');
+    const restored = (await request(pc,'/api/info')).value;
+    assert.deepEqual(restored.preview,second);
+    assert.equal(restored.state.import.status,'awaiting_confirmation');
+    const active = (await request(pc,'/api/accept',{id:second.id})).value.state;
+    await command(pc,{type:'NEXT'});
+    await command(pc,{type:'NOTE',page:1,text:'ここから説明'});
+    await command(pc,{type:'BLACKOUT',active:true});
+    phone = await readyRemote(pc);
+    const base = await pc.evaluate(()=>api.activePdfId);
+    const discarded = (await append(base,pdf(1))).value.preview;
+    await request(pc,'/api/discard',{id:discarded.id});
+    assert.deepEqual((await request(pc,'/api/info')).value.state.slides,active.slides);
+    const third = (await append(base,pdf(1))).value.preview;
+    const fourth = (await append(third.id,pdf(2))).value.preview;
+    const result = (await request(pc,'/api/accept',{id:fourth.id})).value.state;
+    assert.equal(result.total,6);
+    assert.deepEqual(result.slides.slice(0,3),active.slides);
+    assert.equal(result.current,1);
+    assert.equal(result.isBlackout,true);
+    assert.deepEqual(result.notes,['','ここから説明','','','','']);
+    await phone.waitForFunction(()=>state.total===6 && state.current===1 && state.notes[1]==='ここから説明');
+    assert.equal(await pc.evaluate(()=>/前半|後半|pdfFiles/.test(JSON.stringify([observations.plain,snapshots]))),false);
+  } finally {await closePages(phone,pc);}
+});
+
 test('100 pages with maximum Japanese notes project only the current page and fit both encrypted limits', async () => {
   const pc=await host();let phone;
   try {
@@ -278,6 +393,21 @@ test('PNG output budget, abort and thumbnail size limits are enforced by real ca
     const noisy=pdf(100,{width:1920,height:1080,noise:true});
     const result=await upload(pc,noisy,'large-output.pdf','budget-import');
     assert.equal(result.status,413);assert.match(result.value.error,/120/);assert.equal((await request(pc,'/api/info')).value.state.total,5);
+    const combined = await pc.evaluate(async bytes => {
+      const data = Uint8Array.from(atob(bytes), c => c.charCodeAt(0));
+      const body = ['1.pdf','2.pdf'].map(name => new File([data], name));
+      const response = await api.request('/api/upload', {method:'POST', body});
+      return {status:response.status, error:(await response.json()).error, file:state.import.fileIndex};
+    }, pdf(12,{width:1920,height:1080,noise:true}).toString('base64'));
+    assert.equal(combined.status, 413);
+    assert.equal(combined.file, 2, 'the second PDF shares the PNG budget with the first');
+    assert.match(combined.error, /120 MiB/);
+    const part = pdf(12,{width:1920,height:1080,noise:true});
+    const pending = (await upload(pc,part,'part.pdf','first-part')).value.preview;
+    const added = await upload(pc,part,'next.pdf','second-part',pending.id);
+    assert.equal(added.status,413,'appending also shares the PNG budget');
+    assert.match(added.value.error,/120 MiB/);
+    assert.equal((await request(pc,'/api/info')).value.preview.id,pending.id);
     const aborted=await pc.evaluate(async bytes=> {
       const controller=new AbortController();
       const file=new File([Uint8Array.from(atob(bytes),c=>c.charCodeAt(0))],'abort.pdf',{type:'application/pdf'});

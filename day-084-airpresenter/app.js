@@ -102,6 +102,11 @@ function setConnected(value, message) {
   if (snapshot) { $('btnPrev').disabled = !operating || snapshot.current === 0; $('btnNext').disabled = !operating || snapshot.current === snapshot.total - 1; }
   for (const element of document.querySelectorAll('[data-host],#noteEditor')) element.disabled = !connected || remoteRole || loading;
   for (const element of document.querySelectorAll('[data-upload],#filePicker')) element.disabled = !connected || remoteRole || loading;
+  $('addPdfToDeck').hidden = remoteRole || sessionEnded || !browserApi?.activePdfId || snapshot?.import?.status === 'awaiting_confirmation';
+  const chooseLabel = snapshot?.slides.length ? '資料を差し替え' : '資料を選ぶ';
+  for (const button of document.querySelectorAll('[data-action="chooseFile"]')) {
+    if (button.textContent !== chooseLabel) button.textContent = chooseLabel;
+  }
   $('localFontsButton').disabled = !connected || remoteRole || loading || fontPermissionPending;
   $('acceptPreview').disabled = !connected || !previewReady || previewBusy;
   $('discardPreview').disabled = !connected || previewBusy;
@@ -132,7 +137,8 @@ function sendCommand(command, { haptic = false } = {}) {
 }
 function applySnapshot(state) {
   if (!state || (snapshot && state.revision < snapshot.revision)) return;
-  const changedDeck = snapshot && JSON.stringify(state.slides) !== JSON.stringify(snapshot.slides);
+  // Appending keeps the old slide URLs, so unsaved notes still belong to the same pages.
+  const changedDeck = snapshot && state.slides[0] !== snapshot.slides[0];
   snapshot = state;
   receivedAt = performance.now();
   if (changedDeck) { noteDrafts.clear(); noteDirty = false; notePage = -1; }
@@ -298,8 +304,24 @@ function showDropZone() {
 function hideDropZone() { $('dropOverlay').classList.remove('show'); $('dropOverlay').hidden = true; }
 window.addEventListener('dragover', event => { event.preventDefault(); if (event.dataTransfer.types.includes('Files') && !document.querySelector('dialog[open]')) showDropZone(); });
 window.addEventListener('drop', event => event.preventDefault());
-$('dropOverlay').addEventListener('drop', event => { event.preventDefault(); hideDropZone(); if (event.dataTransfer.files[0]) void processFile(event.dataTransfer.files[0]); });
-function onFilePicked(event) { const file = event.target.files[0]; event.target.value = ''; hideDropZone(); if (file) void processFile(file); }
+$('dropOverlay').addEventListener('drop', event => {
+  event.preventDefault();
+  hideDropZone();
+  void processFiles([...event.dataTransfer.files]);
+});
+$('conversionPreview').addEventListener('drop', event => {
+  event.preventDefault();
+  if (previewReady && preview?.pdfFiles) void processFiles([...event.dataTransfer.files], preview.id);
+});
+function onFilePicked(event) {
+  const files = [...event.target.files];
+  event.target.value = '';
+  hideDropZone();
+  if (event.target === $('addPdfPicker')) {
+    const target = preview?.id || browserApi?.activePdfId;
+    if (target) void processFiles(files, target);
+  } else void processFiles(files);
+}
 
 function closeDialog(dialog) {
   if (dialog.open) dialog.close();
@@ -318,7 +340,7 @@ function openImportStatus() {
   showDialog(previewReady ? $('conversionPreview') : $('importProgress'));
 }
 function hideImportProgress() { importDismissed = true; closeDialog($('importProgress')); }
-function chooseAnotherFile() { importDismissed = true; closeDialog($('conversionPreview')); $('filePicker').click(); }
+function addPdf() { $('addPdfPicker').click(); }
 $('importProgress').addEventListener('cancel', event => { event.preventDefault(); hideImportProgress(); });
 function updateImportView() {
   if (!importState || remoteRole) return;
@@ -343,13 +365,15 @@ function updateImportView() {
   if (total > 0) { $('importProgressBar').max = total; $('importProgressBar').value = count; }
   else $('importProgressBar').removeAttribute('value');
   $('importProgressBar').hidden = failed;
-  $('importCount').textContent = total > 0 ? `${count} / ${total} ページ` : '資料のサイズや内容によって時間が変わります';
+  $('importCount').textContent = total > 0 ? `${count} / ${total} ページ`
+    : phase.fileCount > 1 ? `PDF ${phase.fileIndex} / ${phase.fileCount} 件・${count}ページ作成済み`
+    : '資料のサイズや内容によって時間が変わります';
   updateImportElapsed();
   $('importHint').textContent = failed ? phase.error || importState.error : ['loading_engine','initializing_engine'].includes(phase.stage) ? '初回は表示エンジンの準備に時間がかかります。資料はこのPC内で処理します。「現在の資料に戻る」で閉じても処理は続きます。' : phase.stage === 'preview' ? '画像を準備しています。完了後、変換結果を確認してから資料を切り替えます。' : '準備中も現在の資料を使えます。「現在の資料に戻る」で閉じても、処理は続きます。';
   $('importCancel').hidden = !activeImportController || importState.status !== 'processing';
   $('importCancel').disabled = Boolean(activeImportController?.signal.aborted);
   $('importRetry').hidden = !failed;
-  $('importRetry').textContent = retryAction === 'file' ? '別の資料を選ぶ' : retryAction === 'image' ? 'スライドを再表示' : 'プレビューを再読込';
+  $('importRetry').textContent = retryAction === 'add' ? '追加するPDFを選ぶ' : retryAction === 'file' ? '別の資料を選ぶ' : retryAction === 'image' ? 'スライドを再表示' : 'プレビューを再読込';
   $('importHide').textContent = failed ? '閉じる' : '現在の資料に戻る';
 }
 function updateImportElapsed() {
@@ -396,7 +420,9 @@ async function retryImport() {
   localProgress = null; importDismissed = false;
   if (retryAction === 'image') { await finishImport(); return; }
   if (retryAction === 'preview') { if (preview) await openPreview(preview); else await recoverPreview(); return; }
-  hideImportProgress(); $('filePicker').click();
+  hideImportProgress();
+  if (retryAction === 'add') addPdf();
+  else chooseFile();
 }
 async function recoverPreview() {
   if (recoveringPreview) return;
@@ -410,12 +436,12 @@ async function recoverPreview() {
   } catch (error) { failImport(error.message, 'preview'); }
   finally { recoveringPreview = false; if (!localProgress?.error) syncImportProgress(snapshot?.import); }
 }
-async function processFile(file) {
-  if (remoteRole) return;
+async function processFiles(files, appendTo = null) {
+  if (remoteRole || !files.length) return;
   if (loading) { openImportStatus(); return; }
   if (!connected) { showToast('接続が戻ってから資料を選んでください。'); return; }
-  if (!/\.(pdf|pptx|ppt)$/i.test(file.name)) { showToast('PDF・PPTX・PPTの資料を選んでください。'); return; }
-  if (file.size > 25 * 1024 * 1024) { showToast('25 MiB以下の資料を選んでください。'); return; }
+  const isPowerPoint = files.length === 1 && /\.pptx?$/i.test(files[0].name);
+  const retained = appendTo && preview?.id === appendTo ? preview : null;
   const controller = new AbortController();activeImportController = controller;
   closePreview(); hideDropZone(); hideFullscreenHud();
   activeUploadId = [...crypto.getRandomValues(new Uint8Array(16))].map(n => n.toString(16).padStart(2,'0')).join('');
@@ -423,12 +449,23 @@ async function processFile(file) {
   localProgress = null; importDismissed = false; importDisplayed = false; retryAction = 'file';
   loading = true; setConnected(connected); updateImportView(); showDialog($('importProgress'));
   try {
-    const data = await readData(`/api/upload?filename=${encodeURIComponent(file.name)}`, { method:'POST', headers:{'X-AirPresenter-Import':activeUploadId}, body:file, signal:controller.signal }, 'json', /\.pdf$/i.test(file.name) ? 125000 : 450000);
+    const data = await readData('/api/upload', {
+      method:'POST', headers:{'X-AirPresenter-Import':activeUploadId}, body:files, appendTo, signal:controller.signal
+    }, 'json', isPowerPoint ? 450000 : 125000);
     if (data.state) applySnapshot(data.state);
     if (data.preview) await openPreview(data.preview);
     else await finishImport();
   } catch (error) {
     if (sessionEnded) return;
+    if (retained && snapshot?.import?.status === 'awaiting_confirmation' && snapshot.import.id !== activeUploadId) {
+      importState = snapshot.import;
+      await openPreview(retained);
+      if (previewReady) {
+        const reason = error.name === 'AbortError' ? '追加を取り消しました。' : error.message;
+        $('previewStatus').textContent = `${reason} 追加前の${retained.total}ページを残しました。`;
+      }
+      return;
+    }
     if (error.name === 'AbortError') {
       loading=false;localProgress=null;importDismissed=true;closePreview();closeDialog($('importProgress'));
       showToast('読み込みを取り消しました。現在の資料を続けられます。');return;
@@ -440,11 +477,12 @@ async function processFile(file) {
       if (data.state.import?.id === activeUploadId) applySnapshot(data.state);
     } catch { /* The matching SSE snapshot can resolve a lost HTTP response too. */ }
     const progress = snapshot?.import;
-    if (progress?.id !== activeUploadId) failImport(error.message);
+    const retry = appendTo ? 'add' : 'file';
+    if (progress?.id !== activeUploadId) failImport(error.message, retry);
     else if (progress.status === 'completed') await finishImport();
     else if (progress.status === 'awaiting_confirmation' && data?.state.import?.id === activeUploadId && data.preview) await openPreview(data.preview);
     else if (progress.status === 'processing' || progress.status === 'awaiting_confirmation') localProgress = null;
-    else failImport(progress.error || error.message);
+    else failImport(progress.error || error.message, retry);
   }
   finally {
     if (activeImportController === controller) activeImportController = null;
@@ -456,12 +494,15 @@ async function processFile(file) {
 }
 async function openPreview(candidate) {
   closePreview(); preview = candidate; previewReady = false;
+  const names = candidate.pdfFiles?.flatMap(({name,count}) => Array(count).fill(name));
+  $('addPdfToPreview').hidden = $('previewAddHint').hidden = !names;
   loading = true; localProgress = {stage:'preview', completed:0, total:candidate.total};
   if (!importDismissed) showDialog($('importProgress'));
   setConnected(connected); updateImportView();
   const images = candidate.slides.map((resource, index) => {
     const figure = document.createElement('figure'); const img = document.createElement('img'); const caption = document.createElement('figcaption');
-    caption.textContent = `ページ ${index + 1}`; img.alt = `資料プレビュー ${index + 1}`; img.loading = index < 2 ? 'eager' : 'lazy';
+    caption.textContent = `ページ ${index + 1}` + (names ? ` ・ ${names[index]}` : '');
+    img.alt = `資料プレビュー ${index + 1}`; img.loading = index < 2 ? 'eager' : 'lazy';
     img.addEventListener('error', () => {
       if (preview !== candidate) return;
       previewReady = false; $('previewStatus').textContent = '画像を表示できませんでした。取消して資料を選び直してください。'; setConnected(connected);
@@ -487,7 +528,9 @@ async function openPreview(candidate) {
   loading = false;
   if (failed) { failImport('プレビュー画像を取得できませんでした。接続を確認して再読込してください。', 'preview'); return; }
   previewReady = true; localProgress = null;
-  $('previewStatus').textContent = `全${candidate.total}ページの準備ができました。下の「この資料で発表する」で切り替わります。`;
+  const source = candidate.pdfFiles ? `PDF ${candidate.pdfFiles.length}件・` : '';
+  $('previewStatus').textContent = `${source}全${candidate.total}ページ。「この資料で発表する」を押すと切り替わります。`;
+  $('conversionPreview').scrollTop = 0;
   closeDialog($('importProgress'));
   if (!importDismissed) showDialog($('conversionPreview'));
   updateImportView(); setConnected(connected);
@@ -638,7 +681,7 @@ async function toggleLocalFonts() {
 }
 function chooseFile() { $('filePicker').click(); }
 function restartSession() { location.reload(); }
-const uiActions = {cancelImport,toggleLocalFonts,setMode,toggleFullscreen,execPrev,execNext,execToggleBlackout,showDropZone,hideDropZone,copyRemoteUrl,chooseFile,openImportStatus,saveNote,onRemotePrev,onRemoteNext,onRemoteBlackout,onRemoteFullscreen,toggleTimer,resetTimer,enableGyro,retryImport,hideImportProgress,chooseAnotherFile,discardPreview,acceptPreview,endSession,restartSession};
+const uiActions = {cancelImport,toggleLocalFonts,setMode,toggleFullscreen,execPrev,execNext,execToggleBlackout,showDropZone,hideDropZone,copyRemoteUrl,chooseFile,addPdf,openImportStatus,saveNote,onRemotePrev,onRemoteNext,onRemoteBlackout,onRemoteFullscreen,toggleTimer,resetTimer,enableGyro,retryImport,hideImportProgress,chooseAnotherFile:chooseFile,discardPreview,acceptPreview,endSession,restartSession};
 document.addEventListener('click', event => {
   const target = event.target.closest('[data-action]');
   if (!target || !uiActions[target.dataset.action]) return;
@@ -646,6 +689,7 @@ document.addEventListener('click', event => {
   void uiActions[target.dataset.action](value === 'event' ? event : value === 'true' ? true : value);
 });
 $('filePicker').addEventListener('change', onFilePicked);
+$('addPdfPicker').addEventListener('change', onFilePicked);
 window.addEventListener('beforeunload', event => {
   if (!sessionEnded && snapshot?.slides.some(Boolean)) { event.preventDefault(); event.returnValue = ''; }
 });

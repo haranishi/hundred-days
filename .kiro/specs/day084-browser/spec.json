@@ -2,7 +2,8 @@
   "feature_name": "day084-browser",
   "language": "ja",
   "phase": "validated",
-  "updated_at": "2026-11-06",
+  "updated_at": "2026-12-14",
+  "pdf_batch": "分割したPDFをまとめて選択する場合と、1件ずつ追加する場合の両方を扱う。検証はtasks.mdの項目6と7に記録する。",
   "approvals": {
     "requirements": {
       "generated": true,

@@ -2,8 +2,11 @@ import {importPdf} from './pdf-import.js';
 import {readLocalFontData} from './local-fonts.js';
 const MAX_INPUT = 25 * 1024 * 1024;
 function fault(status,message) {return Object.assign(new Error(message),{status});}
-export async function importPresentation(file,{signal,onProgress=()=>{}}={}) {
+export async function importPresentation(input,{signal,onProgress=()=>{},appendTo}={}) {
   if(signal?.aborted)throw new DOMException('資料の読込を取り消しました。','AbortError');
+  const files = Array.isArray(input) ? input : [input];
+  if (appendTo || files.length > 1) return importPdf(files, {signal, onProgress, appendTo});
+  const [file] = files;
   if(!(file instanceof Blob))throw fault(400,'PDFまたはPowerPointを選んでください。');
   if(!/\.(pdf|pptx|ppt)$/i.test(file.name||''))throw fault(415,'PDF・PPTX・PPTの資料を選んでください。');
   if(!file.size)throw fault(422,'空の資料は読み込めません。別の資料を選んでください。');
@@ -17,5 +20,6 @@ export async function importPresentation(file,{signal,onProgress=()=>{}}={}) {
   const fonts=await readLocalFontData({signal});
   const {convertPowerPoint}=await import('./powerpoint-import.js');
   const pdf=await convertPowerPoint(file,{signal,onProgress,fonts});
-  return importPdf(new File([pdf],'presentation.pdf',{type:'application/pdf'}),{signal,onProgress,maxInputBytes:64*1024*1024});
+  const deck = await importPdf(new File([pdf],'presentation.pdf',{type:'application/pdf'}),{signal,onProgress,maxInputBytes:64*1024*1024});
+  return {...deck,pdfFiles:null};
 }

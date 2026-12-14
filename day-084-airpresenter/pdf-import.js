@@ -10,20 +10,71 @@ function canvasBlob(canvas, type, quality) {
   return new Promise((resolve,reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(fault(422,'ページ画像を作成できませんでした。別のPDFを選んでください。')),type,quality));
 }
 
-/** Render a local File, sequentially on one canvas. No document URL enters fetch. */
-export async function importPdf(file, {signal, onProgress = () => {}, maxInputBytes = MAX_INPUT} = {}) {
+/** One selection produces one candidate. Only the current PDF needs a live worker. */
+export async function importPdf(input, {signal, onProgress = () => {}, maxInputBytes = MAX_INPUT, appendTo} = {}) {
   checkAbort(signal);
-  if (!(file instanceof Blob)) throw fault(400, 'PDFファイルを選んでください。');
-  if (!/\.pdf$/i.test(file.name || '')) throw fault(415, 'PDF形式の資料を選んでください。');
-  if (file.size > Math.min(64*1024*1024,maxInputBytes)) throw fault(413, '25 MiB以下のPDFを選んでください。');
-  if (!file.size) throw fault(422, '空のPDFは読み込めません。別のPDFを選んでください。');
-  const pages = [], canvas = document.createElement('canvas');
-  let loadingTask, renderTask, destroyPromise, password = false, bytes = 0;
+  const files = Array.isArray(input) ? [...input] : [input];
+  if (!files.length || files.some(file => !(file instanceof Blob))) throw fault(400, 'PDFファイルを選んでください。');
+  if (files.some(file => !/\.pdf$/i.test(file.name || ''))) {
+    throw fault(415, files.length > 1 ? 'まとめて選べるのはPDFだけです。PowerPointは1件ずつ選んでください。' : 'PDF形式の資料を選んでください。');
+  }
+  if ((appendTo?.total ?? 0) + files.length > MAX_PAGES) throw fault(413, '合計100ページ以内になるようにPDFを選んでください。');
+  const inputBytes = files.reduce((sum, file) => sum + file.size, appendTo?.inputBytes ?? 0);
+  if (inputBytes > Math.min(64*1024*1024,maxInputBytes)) {
+    throw fault(413, 'PDFを合計25 MiB以下にしてください。');
+  }
+  if (files.length > 1) {
+    const order = new Intl.Collator('ja', {numeric:true});
+    files.sort((a,b) => order.compare(a.name,b.name));
+  }
+  // Share immutable PNGs, but allow either candidate to be discarded independently.
+  const pages = appendTo ? [...appendTo.pages] : [];
+  const pdfFiles = appendTo ? [...appendTo.pdfFiles] : [];
+  let bytes = pages.reduce((sum, page) => sum + page.size, 0), fileIndex = 0;
+  try {
+    for (const file of files) {
+      checkAbort(signal);
+      fileIndex++;
+      if (!file.size) throw fault(422, '空のPDFは読み込めません。別のPDFを選んでください。');
+      // Until the last PDF opens we know the page count so far, not the final total.
+      let total = null;
+      const report = stage => onProgress({stage, fileIndex, fileCount:files.length, completed:pages.length, total});
+      report('preparing');
+      await renderFile(file, {signal,
+        onStart(count) {
+          const end = pages.length + count;
+          if (end > MAX_PAGES) throw fault(413, '合計100ページ以内になるようにPDFを選んでください。');
+          pdfFiles.push({name:file.name, count});
+          if (fileIndex === files.length) total = end;
+          report('rendering');
+        },
+        onPage(png) {
+          bytes += png.size;
+          if (bytes > MAX_OUTPUT) throw fault(413,'ページ画像の合計が120 MiBを超えました。PDFを分けるか、画像を軽くして選び直してください。');
+          pages.push(png);
+          report('rendering');
+        }
+      });
+    }
+    checkAbort(signal);
+    const total = pages.length;
+    onProgress({stage:'finalizing',completed:total,total});
+    const id = [...crypto.getRandomValues(new Uint8Array(12))].map(n => n.toString(16).padStart(2,'0')).join('');
+    return {id,total,pages,pdfFiles,inputBytes,dispose(){pages.length = 0;pdfFiles.length = 0;}};
+  } catch (error) {
+    pages.length = 0;
+    if (files.length > 1 && error.status === 422) throw fault(422, `ファイル名順で${fileIndex}件目のPDFを確認してください。${error.message}`);
+    throw error;
+  }
+}
+
+async function renderFile(file, {signal, onStart, onPage}) {
+  const canvas = document.createElement('canvas');
+  let loadingTask, renderTask, destroyPromise, password = false;
   const destroy = () => {if (loadingTask) destroyPromise ||= loadingTask.destroy(); return destroyPromise;};
   const abort = () => {renderTask?.cancel(); void destroy()?.catch(() => {});};
   signal?.addEventListener('abort',abort,{once:true});
   try {
-    onProgress({stage:'preparing',completed:0,total:null});
     const pdfjs = await import('./vendor/pdfjs/pdf.min.mjs'); checkAbort(signal);
     pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.min.mjs',PDF_ROOT).href;
     const data = new Uint8Array(await file.arrayBuffer()); checkAbort(signal);
@@ -34,8 +85,7 @@ export async function importPdf(file, {signal, onProgress = () => {}, maxInputBy
     const documentProxy = await loadingTask.promise; checkAbort(signal);
     const total = documentProxy.numPages;
     if (!Number.isInteger(total) || total < 1) throw fault(422, 'ページのあるPDFを選んでください。');
-    if (total > MAX_PAGES) throw fault(413, '100ページ以下のPDFを選んでください。');
-    onProgress({stage:'rendering',completed:0,total});
+    onStart(total);
     for (let index = 0; index < total; index++) {
       checkAbort(signal);
       const page = await documentProxy.getPage(index + 1); checkAbort(signal);
@@ -45,16 +95,10 @@ export async function importPdf(file, {signal, onProgress = () => {}, maxInputBy
       canvas.width = Math.max(1, Math.floor(viewport.width)); canvas.height = Math.max(1, Math.floor(viewport.height));
       renderTask = page.render({canvas,viewport}); await renderTask.promise; renderTask = null; checkAbort(signal);
       const png = await canvasBlob(canvas,'image/png'); checkAbort(signal);
-      bytes += png.size;
-      if (bytes > MAX_OUTPUT) throw fault(413,'ページ画像の合計が120 MiBを超えました。PDFを分けるか、画像を軽くして選び直してください。');
-      pages.push(png); page.cleanup();
-      onProgress({stage:'rendering',completed:index+1,total}); checkAbort(signal);
+      page.cleanup();
+      onPage(png); checkAbort(signal);
     }
-    onProgress({stage:'finalizing',completed:total,total});
-    const deckId = [...crypto.getRandomValues(new Uint8Array(12))].map(n => n.toString(16).padStart(2,'0')).join('');
-    return {id:deckId,total,pages,dispose(){pages.length = 0;}};
   } catch (error) {
-    pages.length = 0;
     if (signal?.aborted || error?.name === 'AbortError') throw new DOMException('資料の読込を取り消しました。', 'AbortError');
     if (error?.status) throw error;
     throw fault(422, password ? 'パスワードを解除したPDFを選んでください。' : 'PDFを読み込めませんでした。元のアプリからPDFに書き出し直して選んでください。');

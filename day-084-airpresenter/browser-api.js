@@ -60,7 +60,12 @@ export async function createBrowserApi({onSnapshot = () => {}, onConnection = ()
     if (!state.laser.active) return false;
     state.laser = {...state.laser,active:false}; return true;
   }
-  function preview() {return candidate ? {id:candidate.id,total:candidate.total,slides:candidate.pages.map((_,page)=>`api/preview/${candidate.id}/${page}`)} : null;}
+  // File names belong to the host preview only. The shared state also goes to the phone.
+  function preview() {
+    if (!candidate) return null;
+    const {id,total,pdfFiles,pages} = candidate;
+    return {id,total,pdfFiles,slides:pages.map((_,page)=>`api/preview/${id}/${page}`)};
+  }
   function updateImport(id, patch) {
     if (closed || state.import?.id !== id) return;
     state.import = {...state.import,...patch,updatedAt:Date.now()}; publish();
@@ -224,17 +229,25 @@ export async function createBrowserApi({onSnapshot = () => {}, onConnection = ()
       if (importAbort) throw fault(409,'別の資料を読み込み中です。完了までお待ちください。');
       const headers = new Headers(options.headers), supplied = headers.get('X-AirPresenter-Import');
       if (supplied && !/^[A-Za-z0-9_-]{1,80}$/.test(supplied)) throw fault(400,'資料の読込IDが不正です。');
+      const base = options.appendTo ? candidate || activeDeck : null;
+      if (options.appendTo && (!base?.pdfFiles || base.id !== options.appendTo)) {
+        throw fault(409,'追加先の資料が変わりました。資料を確認してからPDFを追加してください。');
+      }
+      const restore = base && base === candidate ? state.import : null;
       const id = supplied || crypto.randomUUID(), controller = new AbortController();importAbort=controller;
       const abort = () => controller.abort();options.signal?.addEventListener('abort',abort,{once:true});
-      candidate?.dispose();candidate=null;
+      if (!restore) {candidate?.dispose();candidate=null;}
       state.import={id,status:'processing',stage:'preparing',completed:0,total:null,startedAt:Date.now(),updatedAt:Date.now()};publish();
       try {
-        const deck = await importPresentation(options.body,{signal:controller.signal,onProgress:progress=>updateImport(id,progress)});
+        const deck = await importPresentation(options.body,{appendTo:base,signal:controller.signal,onProgress:progress=>updateImport(id,progress)});
         if (closed || controller.signal.aborted) {deck.dispose();throw new DOMException('資料の読込を取り消しました。','AbortError');}
+        deck.extendsActive = Boolean(base && (base === activeDeck || base.extendsActive));
+        candidate?.dispose();
         candidate=deck;updateImport(id,{status:'awaiting_confirmation',stage:'ready',completed:deck.total,total:deck.total});
         return json({state:snapshot(),preview:preview()});
       } catch (error) {
-        updateImport(id,error?.name==='AbortError' ? {status:'discarded',stage:'ready'} : {status:'failed',stage:'failed',error:error?.status?error.message:'資料を読み込めませんでした。'});
+        if (restore && !closed) {state.import=restore;publish();}
+        else updateImport(id,error?.name==='AbortError' ? {status:'discarded',stage:'ready'} : {status:'failed',stage:'failed',error:error?.status?error.message:'資料を読み込めませんでした。'});
         throw error;
       } finally {options.signal?.removeEventListener('abort',abort);if(importAbort===controller) importAbort=null;}
     }
@@ -244,8 +257,13 @@ export async function createBrowserApi({onSnapshot = () => {}, onConnection = ()
       if(!candidate || candidate.id!==body.id) throw fault(404,'確認待ちの資料がありません。資料を選び直してください。');
       const deck=candidate;candidate=null;
       if(path==='/api/accept') {
-        const previous=activeDeck;activeDeck=deck;stopLaser();thumbnails.clear();
-        state={...state,current:0,total:deck.total,slides:deck.pages.map((_,page)=>`api/slide/${deck.id}/${page}`),notes:Array(deck.total).fill(''),isBlackout:false};
+        const previous = activeDeck, append = deck.extendsActive;
+        if (append) deck.id = previous.id; // Preserve the URLs of existing slides.
+        activeDeck=deck;stopLaser();thumbnails.clear();
+        state={...state,current:append ? state.current : 0,total:deck.total,
+          slides:deck.pages.map((_,page)=>`api/slide/${deck.id}/${page}`),
+          notes:append ? state.notes.concat(Array(deck.total-previous.total).fill('')) : Array(deck.total).fill(''),
+          isBlackout:append && state.isBlackout};
         updateImport(state.import.id,{status:'completed',stage:'ready',completed:deck.total,total:deck.total});previous?.dispose();
       } else {deck.dispose();updateImport(state.import.id,{status:'discarded',stage:'ready'});}
       return json({state:snapshot()});
@@ -269,5 +287,6 @@ export async function createBrowserApi({onSnapshot = () => {}, onConnection = ()
   }
   async function close() {release();await session.close();}
   notify();session.start();
-  return {session,get remoteUrl(){return closed?'':session.remoteUrl;},get qrUrl(){return qrUrl;},request,close};
+  return {session,get remoteUrl(){return closed?'':session.remoteUrl;},get qrUrl(){return qrUrl;},
+    get activePdfId(){return activeDeck?.pdfFiles ? activeDeck.id : null;},request,close};
 }
