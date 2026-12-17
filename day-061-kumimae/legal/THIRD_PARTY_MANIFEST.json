@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "scope": "Production browser modules, generated helpers and their upstream notices.",
-  "noticeSha256": "37b763bb1d71309f29703ae7cf579c64b5669e6160f2232f75813e65ac69ab90",
+  "noticeSha256": "9643fcedf48aacd7ddf7b5c7b39e58fb8fc7ee8c9e927909d07c14cbb6c8c718",
   "fiberLicenseProvenance": {
     "version": "9.8.0",
     "file": "tools/licenses/react-three-fiber-9.8.0.LICENSE.txt",
@@ -11,24 +11,24 @@
   },
   "generatedFiles": [
     {
-      "file": "assets/Diagram-D2D19ozo.js",
-      "sha256": "ff479f5fc8a534a0741f2eaddf5876c454a41ba71b83d688341fced04705f574"
-    },
-    {
       "file": "assets/Diagram-DzDnQ6Kb.css",
       "sha256": "ca2ceaf0698b4864665a77b975de75295a466ae01a2519a9576158f52874310f"
+    },
+    {
+      "file": "assets/Diagram-wqW8aDG3.js",
+      "sha256": "cfcaf275030d5a5dbe127c02afee63ca8c5f857adb3fa533c7e1624a1ba6fd45"
     },
     {
       "file": "assets/index-ALxJGOB_.css",
       "sha256": "bff0c47ef420a8aecc487ddd58f944c93451bfc23b92801eff6a6f0193c81127"
     },
     {
-      "file": "assets/index-B1C1w-fw.js",
-      "sha256": "147971247402bc3eee272c5ed575a9773216582b63a4a4bc2ec3301d25b388c9"
+      "file": "assets/index-DZZ0zCnb.js",
+      "sha256": "4b47c2e119b4a3fb5d0f1b7c63d70ee325f3501c95672970773cfed06f6eb374"
     },
     {
       "file": "index.html",
-      "sha256": "8c6b27a0ffb1435c32d8181d33ddd02951199393799ffdda9e3bbd3d136bf9f3"
+      "sha256": "e70bf77ed2d3df01b3854063e3a5f8b68b9335e763382d268fbce4ff949be6cb"
     }
   ],
   "packages": [
@@ -239,10 +239,10 @@
     },
     {
       "name": "rolldown",
-      "version": "1.2.14",
+      "version": "1.2.18",
       "license": "MIT",
       "lockPath": "node_modules/rolldown",
-      "integrity": "sha512-eTBTTqMR6uHKLgcUqpJP8ntzDI6V4LYA8negAMBEI7gkgVvOdrx6VsvS2Ym+83KhOPdLCHWJu0w7UQFJZhHKNw==",
+      "integrity": "sha512-C1uuT3UR60SShuCaPQFAAZyefJCWZlAKB02BV3BuPE2Rs4fevRQltEKoFO2tV5W9/eJhU5RieV6vJj3euulfNQ==",
       "scope": "Generated browser module interop runtime, with upstream Rollup/esbuild notices retained. Build tools are not shipped.",
       "licenses": [
         {
@@ -430,15 +430,15 @@
     },
     {
       "name": "vite",
-      "version": "8.3.3",
+      "version": "8.3.7",
       "license": "MIT",
       "lockPath": "node_modules/vite",
-      "integrity": "sha512-cTAldKPImjg6c+gk48U19POPn3GCBzZwpdsN8ZMEEcbpes+6/wvfqUd0C2y3qYY4wsj8PwgFwrZ/1jBPVttMSg==",
+      "integrity": "sha512-oxh0dMxrayBr33ScJvvBJ2HBQ2jc1TBrXKR2NyL/MJ9WPuX19mN2DXWUmywKdyw5RFVQBo8hmtb2FMC0LHrnng==",
       "scope": "Only the modulepreload and dynamic-import preload browser helpers; the build server is not distributed.",
       "licenses": [
         {
           "source": "node_modules/vite/LICENSE.md",
-          "sourceSha256": "a47172e44a86a7e2cd1c16282341f7726ec60caafe3a6166fe3e0602005b6fa6",
+          "sourceSha256": "a22152baa1aef74402443008e767e7c689a524c0909d19b0431d97f5ab066a13",
           "includedSha256": "e373c2e74cd342b9e74d0b8813a8fddf3c9788515669a79c2ac238195673d38b"
         }
       ],

@@ -168,14 +168,14 @@ test('例外の状態を、有効なら残り日数、切れていれば無効�
 test('npm auditの時間制限は、修正版の無い勧告を持つ大きなlockの照会（空のcacheで約46〜61秒）の約3倍以上ある', () => {
   assert.ok(AUDIT_TIMEOUT_MS >= 180000, `${AUDIT_TIMEOUT_MS}ms では、CIで偶発的に「npm auditを実行できない」で落ちる`);
 });
-// 実際の一覧に対する通し（期限が切れたら、監査が失敗に戻るのが正しいので、この試験は飛ばす）
-const live = AUDIT_EXCEPTIONS.find(item => item.id === GHSA);
-test('実際の例外の一覧で、picomatch由来のhighだけのプロジェクトが合格し、例外の状態をログに出す', { skip: !live || live.expires < new Date().toISOString().slice(0, 10) }, t => {
+// 実際の一覧に対する通し（有効な例外が無いときは飛ばす。期限が切れたら、監査が失敗に戻るのが正しい）
+const live = AUDIT_EXCEPTIONS.find(item => item.expires >= new Date().toISOString().slice(0, 10));
+test('実際の例外の一覧にある勧告だけが原因のプロジェクトは合格し、例外の状態をログに出す', { skip: !live }, t => {
   const f = environment(t); f.project('new/source');
-  const report = auditOf({ picomatch: entry('high', [advisory(GHSA)]), vite: entry('high', ['picomatch']) });
+  const report = auditOf({ picomatch: entry('high', [advisory(live.id)]), vite: entry('high', ['picomatch']) });
   const r = f.run(JSON.parse(report.stdout), 1);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /OK.*new\/source.*high=2.*例外2件/); assert.match(r.stdout, new RegExp(`例外 ${GHSA}.*残り`));
+  assert.match(r.stdout, /OK.*new\/source.*high=2.*例外2件/); assert.match(r.stdout, new RegExp(`例外 ${live.id}.*残り`));
 });
 test('実際の一覧に無い勧告のhighは、例外つきの監査でも終了コード1のまま', t => {
   const f = environment(t); f.project('new/source');

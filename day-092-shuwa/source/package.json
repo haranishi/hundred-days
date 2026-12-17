@@ -30,14 +30,17 @@
     "@types/three": "0.186.0",
     "happy-dom": "21.0.4",
     "typescript": "7.0.2",
-    "vite": "8.3.5",
+    "vite": "8.3.7",
     "vite-plugin-pwa": "2.0.0",
     "vitest": "5.0.5"
   },
   "overrides": {
     "glob": {
       ".": "14.0.6",
-      "minimatch": "11.0.8"
+      "minimatch": "11.0.10"
+    },
+    "css-select@5.2.2": {
+      "css-what": "8.1.0"
     }
   }
 }

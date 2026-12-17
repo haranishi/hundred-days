@@ -39,14 +39,9 @@ export const AUDIT_TIMEOUT_MS = 240000;
 //   期限（UTC）を過ぎると無効になり、監査は失敗に戻る。
 // - 部品が合格になるのは、high/critical の原因がすべて「有効な例外の勧告」か「合格になった別の部品」で、例外の勧告までたどり着けるときだけ。
 //   別の勧告が1つでも混ざれば失敗のまま。
-// - 修正版が出たら overrides などで直し、ここから消す。背景と手順は .kiro/specs/dependency-audit-ci/followup-2026-11-18.md。
-export const AUDIT_EXCEPTIONS = [
-  {
-    id: 'GHSA-fc5q-39xc-vjpf',
-    expires: '2026-12-18',
-    reason: 'picomatch の ReDoS（4.0.7 以下の全版・修正版なし）。vite・vitest など開発用の道具が経由し、全ロックで dev のみ。配信物に入らない',
-  },
-];
+// - 修正版が出たら overrides などで直し、勧告が撤回されたら、ここから消す。背景と手順は .kiro/specs/dependency-audit-ci/followup-2026-11-18.md。
+// いま例外はない。2026-11-18 に足した picomatch の GHSA-fc5q-39xc-vjpf は同日に撤回されたので、2026-12-18 に消した。
+export const AUDIT_EXCEPTIONS = [];
 
 const minor = ['info', 'low', 'moderate'];
 const utcToday = () => new Date().toISOString().slice(0, 10);

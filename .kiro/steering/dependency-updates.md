@@ -1,7 +1,7 @@
 # 依存更新の手引き：ソースと公開物の結び目
 
-`source/` を持つDay（56・58・59・61・64）の開発用ツール（vite・vitest など）を更新するときの、コードを読んでも分からないことを残す。
-2026-10-23 の Dependabot 警告41件の対応（`.kiro/specs/dev-deps-security-2026-10/`）で確かめた。
+`source/` や `tools/` の依存を更新するときは、各DayのCIと公開物の関係を先に確認する。
+検証の記録は [2026-10-23](../specs/dev-deps-security-2026-10/verification.md) と [2026-12-18](../specs/security-quality-2026-12/followup-2026-12-18.md) にある。
 
 ## 警告が出たときの流れ（正本・2026-12-04）
 GitHub の「Security and quality」の数字は Dependabot アラート。毎回出る理由と数字は [analysis.md](../specs/security-quality-2026-12/analysis.md)。
@@ -31,11 +31,11 @@ GitHub の「Security and quality」の数字は Dependabot アラート。毎�
 
 | 結び目 | 内容 | 対象 |
 |---|---|---|
-| 再現性検査 | CIがビルドし直し、公開物と1バイトでも違えば失敗する | Day56・58 |
+| 再現性検査 | CIが作り直し、公開物の変更・削除・追加があれば失敗する。Day56 は `npm run build`、58 は `npm run release`、76・80 は `npm run release:static` | Day56・58・76・80 |
 | 記録の単体試験 | `package.json` と lock を含むソースのハッシュが `build-record.json` と合う。合わせるには `npm run release` で公開物ごと作り直す | Day61 |
 | ライセンス表記 | `legal/` に vite・rolldown の版が載る。`prebuild` が lock から書き直す | Day59・61 |
 
-vite は、動的importの先読みの補助コードを成果物に入れる。vite の版が変わると、動的importを使うDayのJSの名前（ハッシュ）が変わる。開発用ツールの更新が、本番のJSを変えうる。
+Day80 の検査は共通の `ci-deploy.yml` にある。Vite の先読み処理に加え、Vite が要求する Rolldown の圧縮処理でも JS の内容とファイル名が変わる。開発専用の依存でも、ロックだけの更新で再現性検査に失敗することがある。
 
 ## 手順
 1. 版を選ぶ。警告の修正版のうち**いちばん古い版**で、公開から3日以上、取り下げなし、install script なし。最新へは追随しない。
@@ -52,7 +52,8 @@ vite は、動的importの先読みの補助コードを成果物に入れる。
 - vitest 5.0.3 は `why-is-node-running` を 3.2.1 に固定する。lock の差分で下がって見えるが、正しい。
 - 脆弱性の照会（OSV など）は、**既知の脆弱な版を見つけられることを先に示す**。zsh は変数を空白で分割せず、`echo` が `\n` を展開し、`=` で始まる語も展開する。照会が壊れて全部0件になり、危うく安全と読むところだった。更新前のロックで、Dependabot と同じ件数の勧告が出るか照合する。
 - Day61 の記録の単体試験は、リリースの前に流すと必ず失敗する（ソースのハッシュが変わるため）。`npm run release` の後に流す。
-- 更新前のmainでは、5つのDayとも作り直した出力が公開物と一致した。差が出たら、環境でなく更新の影響とみなしてよい。
+- 更新前から作り直した出力と公開物が違うDayもある（2026-12-18 の Day59・64）。一時コピーで更新前後を比べ、公開物との差と区別する。Day59 は `prebuild` でソース側の通知も変わる。再リリースしないときは、公開中の JS に対応する `legal/` と `source/public/legal/` を両方維持する。
+- **勧告の影響範囲は複数の版の系統にまたがる**（2026-12の semver は5系・6系・7系）。監査の表示は1勧告につき1範囲にまとまる。`gh api /advisories/<ID>` で全部の範囲を見て、系統ごとの修正版へ上げる。主版本をまたぐ上書きは、その系統に修正版が無いときだけにする。
 - **修正版が新しい主版本にしか無いとき**（2026-11-01のglob 14・minimatch 11）は、使う側が追随するまで、最初の修正版の完全一致で`overrides`に固定する。範囲は使う側ごとに絞る。公開の形が変わる部品（minimatchは9から、関数でなく名前つきのオブジェクト）を全体へ強制すると、OSVは0件でlintも通るのに、使っていないルールだけが`is not a function`で落ちる（Day79のjsx-a11y）。互換は、元の版と新しい版に同じ入力を流して、結果の一致で確かめる。詳細は`.kiro/specs/dev-deps-security-2026-10/followup-2026-11-01.md`。
-- **修正版がどこにも無いとき**（2026-11-18のpicomatch・GHSA-fc5q-39xc-vjpf）は、`overrides`で固定できる版が無く、`audit:deps`が全PRを止める。`scripts/lib/dependency-audit.mjs`の`AUDIT_EXCEPTIONS`に、勧告ID・期限（30日を目安）・理由を足して凌ぐ。足す前に確かめること：①修正版が本当に無い（`gh api /advisories/<ID>`の`first_patched_version`と、npmの`latest`）②影響する部品が全ロックで`dev`のみ（lockの`dev`フラグ）で配信物に入らない。critical・別の勧告が混ざる部品は例外にできない。修正版が出たら、手順どおりに上げて一覧から消す。期限が切れたのに修正版が無いときは、理由を書き直して期限を延ばす（PRで見直す）。経緯は`.kiro/specs/dependency-audit-ci/followup-2026-11-18.md`。
+- **修正版がどこにも無いとき**（2026-11-18のpicomatch・GHSA-fc5q-39xc-vjpf）は、`overrides`で固定できる版が無く、`audit:deps`が全PRを止める。`scripts/lib/dependency-audit.mjs`の`AUDIT_EXCEPTIONS`に、勧告ID・期限（30日を目安）・理由を足して凌ぐ。足す前に確かめること：①修正版が本当に無い（`gh api /advisories/<ID>`の`first_patched_version`と、npmの`latest`）②影響する部品が全ロックで`dev`のみ（lockの`dev`フラグ）で配信物に入らない。critical・別の勧告が混ざる部品は例外にできない。修正版が出たら、手順どおりに上げて一覧から消す。期限が切れたのに修正版が無いときは、理由を書き直して期限を延ばす（PRで見直す）。**延ばす前に、勧告が撤回されていないかを `gh api /advisories/<ID> --jq .withdrawn_at` で確かめる**（picomatch の勧告は、例外を足した2026-11-18のうちに撤回されていた。気づかず期限まで残し、12-18に消した）。経緯は`.kiro/specs/dependency-audit-ci/followup-2026-11-18.md`。
 - **Day79 の `source/` の Next.js は、配信されない旧実装の依存**。現在の公開版は Vite で作った静的SPA（`meta.json` に `externalUrl` は無い）で、公開JSに Next のサーバー機能は入っていない。Next.js ソースに対する型検査・lint・単体・ビルド・専用E2Eは CI に無く、更新前から失敗する（`og-font.ts` の欠落、`RaceGame.tsx` の未定義名など。ブラウザ試験は描画の失敗で始まらない）。共通の依存監査（`audit:deps`）と公開版の横断検査は CI にある。確認は、更新前の main で同じ手順を流して基準を取り、更新後と比べる（終了コード・型エラー・lint の指摘・単体の集計の一致を見る。時間・色コード・版表示などの揺れは除く）。ここの `next` を上げても配信物は変わらない（2026-11-17 の 16.4.5 への更新で、サイト全体のビルドが更新前後で全ファイル一致した）。詳細は`.kiro/specs/dev-deps-security-2026-10/followup-2026-11-17.md`。
